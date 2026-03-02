@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TaskPush 2026</title>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-messaging-compat.js"></script>
+    
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #eef2f3; margin: 0; padding: 15px; }
+        .auth-card, .app-card { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 8px 20px rgba(0,0,0,0.1); max-width: 400px; margin: auto; }
+        input, select, button { width: 100%; padding: 12px; margin: 10px 0; border-radius: 8px; border: 1px solid #ddd; outline: none; }
+        button { background: #007bff; color: white; border: none; font-weight: bold; cursor: pointer; transition: 0.3s; }
+        button:hover { background: #0056b3; }
+        .task { background: #fff; padding: 15px; border-radius: 10px; margin-top: 10px; border-left: 6px solid #007bff; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        .hidden { display: none; }
+        .header { display: flex; justify-content: space-between; align-items: center; }
+    </style>
+</head>
+<body>
+
+    <div id="authArea" class="auth-card">
+        <h2>🚀 TaskPush</h2>
+        <input type="email" id="email" placeholder="Seu e-mail">
+        <input type="password" id="password" placeholder="Sua senha">
+        <button onclick="handleAuth('login')">Entrar</button>
+        <button style="background: #28a745;" onclick="handleAuth('register')">Cadastrar Novo Usuário</button>
+    </div>
+
+    <div id="appArea" class="hidden">
+        <div class="header">
+            <h3 id="welcomeMsg">Olá!</h3>
+            <button onclick="logout()" style="width: 80px; background: #dc3545; padding: 5px;">Sair</button>
+        </div>
+
+        <div class="app-card">
+            <h4>Criar Tarefa</h4>
+            <select id="userList"><option>Carregando usuários...</option></select>
+            <input type="text" id="taskTitle" placeholder="O que precisa ser feito?">
+            <input type="datetime-local" id="taskDateTime">
+            <button onclick="sendTask()">Criar e Notificar</button>
+        </div>
+
+        <h4>Suas Tarefas</h4>
+        <div id="myTasks"></div>
+    </div>
+
+<script>
+    const firebaseConfig = {
+        apiKey: "AIzaSyDR5XEkLFYEUZeDEhNjLctBl-pKNmVUyAU",
+        authDomain: "tasktask-4c801.firebaseapp.com",
+        projectId: "tasktask-4c801",
+        storageBucket: "tasktask-4c801.firebasestorage.app",
+        messagingSenderId: "207534429791",
+        appId: "1:207534429791:web:c83da7e1b64eeb66cdadea"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.firestore();
+    const messaging = firebase.messaging();
+
+    // 1. GESTÃO DE USUÁRIOS
+    async function handleAuth(type) {
+        const e = email.value; const p = password.value;
+        try {
+            let res;
+            if(type === 'register') {
+                res = await auth.createUserWithEmailAndPassword(e, p);
+                // Cria perfil no banco
+                await db.collection("usuarios").doc(res.user.uid).set({ email: e, uid: res.user.uid });
+            } else {
+                await auth.signInWithEmailAndPassword(e, p);
+            }
+        } catch (err) { alert(err.message); }
+    }
+
+    auth.onAuthStateChanged(user => {
+        if(user) {
+            document.getElementById('authArea').classList.add('hidden');
+            document.getElementById('appArea').classList.remove('hidden');
+            welcomeMsg.innerText = `Oi, ${user.email}`;
+            saveToken(user.uid);
+            loadData();
+        }
+    });
+
+    // 2. NOTIFICAÇÕES (O PONTO CHAVE)
+    async function saveToken(uid) {
+        try {
+            const permission = await Notification.requestPermission();
+            if (permission === 'granted') {
+                // VOCÊ PRECISA DA VAPID KEY DO CONSOLE DO FIREBASE AQUI
+                const token = await messaging.getToken({ vapidKey: 'SUA_CHAVE_VAPID_AQUI' });
+                await db.collection("usuarios").doc(uid).update({ fcmToken: token });
+                console.log("Token atualizado!");
+            }
+        } catch (err) { console.error("Erro ao obter token", err); }
+    }
+
+    // 3. ENVIAR TAREFA
+    async function sendTask() {
+        const task = {
+            title: taskTitle.value,
+            to: userList.value,
+            fromName: auth.currentUser.email,
+            status: 'Pendente',
+            date: taskDateTime.value,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        };
+        await db.collection("tarefas").add(task);
+        alert("Tarefa enviada!");
+        taskTitle.value = "";
+    }
+
+    function loadData() {
+        // Lista usuários para selecionar
+        db.collection("usuarios").onSnapshot(snap => {
+            userList.innerHTML = "";
+            snap.forEach(doc => {
+                userList.innerHTML += `<option value="${doc.id}">${doc.data().email}</option>`;
+            });
+        });
+
+        // Lista minhas tarefas recebidas
+        db.collection("tarefas").where("to", "==", auth.currentUser.uid)
+            .onSnapshot(snap => {
+                myTasks.innerHTML = "";
+                snap.forEach(doc => {
+                    const t = doc.data();
+                    myTasks.innerHTML += `
+                        <div class="task">
+                            <b>${t.title}</b> <br>
+                            <small>De: ${t.fromName} | Status: ${t.status}</small>
+                        </div>`;
+                });
+            });
+    }
+
+    function logout() { auth.signOut(); location.reload(); }
+</script>
+</body>
+</html>
